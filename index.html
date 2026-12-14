@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  /><title>Uptime Union</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      --ink: #172538;
+      --accent: #a33465;
+      margin: 0;
+      background: #f1f4f8;
+      color: var(--ink);
+      font: 16px/1.55 system-ui;
+    }
+    main {
+      max-width: 1180px;
+      margin: auto;
+      padding: 5vw 4vw;
+    }
+    header {
+      border-top: 5px solid var(--accent);
+      padding: 24px 0;
+    }
+    h1 {
+      font-size: clamp(34px, 5vw, 60px);
+      letter-spacing: -0.06em;
+      line-height: 1.1;
+      margin: 0;
+    }
+    p {
+      color: #495b70;
+      margin: 0.7em 0;
+      max-width: 75ch;
+    }
+    article {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+      gap: 18px;
+    }
+    section {
+      border: 1px solid #dfe5ec;
+      background: white;
+      padding: clamp(16px, 2vw, 28px);
+      border-radius: 18px;
+      min-width: 0;
+    }
+    h2 {
+      font-size: 20px;
+      letter-spacing: -0.03em;
+      margin: 0;
+    }
+    textarea,
+    button,
+    select {
+      font: inherit;
+      border: 1px solid #d7dfe9;
+      border-radius: 9px;
+      padding: 10px 14px;
+      max-width: 100%;
+    }
+    textarea {
+      width: 100%;
+      background: #f8fafc;
+      resize: vertical;
+      font: 15px/1.6 monospace;
+    }
+    select {
+      width: 100%;
+      margin-top: 20px;
+    }
+    button {
+      background: white;
+      color: var(--accent);
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:first-child {
+      background: var(--accent);
+      color: white;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 12px 0;
+    }
+    #metric {
+      color: var(--accent);
+      font-size: 25px;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+    #error {
+      color: #a12738;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-variant-numeric: tabular-nums;
+    }
+    td,
+    th {
+      text-align: left;
+      padding: 12px 8px;
+      border-bottom: 1px solid #e6ebf0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    th {
+      font-size: 13px;
+      color: #516378;
+    }
+    small {
+      display: block;
+      color: #546678;
+      margin-top: 22px;
+    }
+    section div {
+      overflow: auto;
+    }
+    @media (max-width: 760px) {
+      article {
+        display: block;
+      }
+      section {
+        margin-bottom: 16px;
+      }
+      textarea {
+        font-size: 16px;
+      }
+      table {
+        font-size: 14px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>Uptime Union</h1>
+      <p id="subtitle"></p>
+    </header>
+    <article>
+      <section>
+        <h2><label for="source">Input</label></h2>
+        <p id="guide"></p>
+        <textarea id="source" rows="9" spellcheck="false"></textarea>
+        <nav>
+          <button id="run">Run</button><button id="save">Save run</button
+          ><button id="reset">Example</button>
+        </nav>
+        <select id="past" aria-label="Saved runs"></select>
+        <p role="alert" id="error"></p>
+      </section>
+      <section>
+        <h2>Results</h2>
+        <p id="metric" aria-live="polite"></p>
+        <div><table></table></div>
+        <nav><button id="download" disabled>Export JSON</button></nav>
+      </section>
+    </article>
+    <small>Local workspace · Only saved runs persist on this device.</small>
+  </main>
+  <script type="module">
+    const config = {
+      title: 'Uptime Union',
+      summary:
+        'Measure downtime without double-counting overlapping incidents.',
+      guide:
+        'First line: observation length in minutes. Then enter downtime start | end as minute offsets. Intervals are half-open and must fit inside the window.',
+      example: '1440\n20 | 40\n35 | 50\n120 | 135',
+    }
+    const el = (id) => document.getElementById(id)
+    const source = el('source'),
+      table = document.querySelector('table')
+    el('subtitle').textContent = config.summary
+    el('guide').textContent = config.guide
+    let latest,
+      sequence = 0
+    function clear() {
+      sequence++
+      table.replaceChildren()
+      el('metric').textContent = ''
+      el('error').textContent = ''
+      el('download').disabled = true
+    }
+    source.oninput = clear
+    async function history() {
+      const rows = await (await fetch('/api')).json()
+      el('past').replaceChildren(
+        new Option('Saved runs (' + rows.length + ')', ''),
+        ...rows.map(
+          (r) =>
+            new Option(r.created + ' UTC · ' + r.source.slice(0, 32), r.source),
+        ),
+      )
+    }
+    async function run(save = false) {
+      clear()
+      const turn = sequence
+      try {
+        const res = await fetch('/api', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ input: source.value, save }),
+        })
+        const data = await res.json()
+        if (turn !== sequence) return
+        if (!res.ok) throw Error(data)
+        latest = data
+        el('metric').textContent = data.summary
+        for (const [i, row] of [data.columns, ...data.rows].entries()) {
+          const tr = table.insertRow()
+          for (const value of row) {
+            const cell = document.createElement(i ? 'td' : 'th')
+            cell.textContent = value
+            tr.append(cell)
+          }
+        }
+        el('download').disabled = false
+        if (save) await history()
+      } catch (e) {
+        if (turn === sequence) el('error').textContent = e.message
+      }
+    }
+    el('run').onclick = () => run()
+    el('save').onclick = () => run(true)
+    el('reset').onclick = () => {
+      source.value = config.example
+      run()
+    }
+    el('past').onchange = (e) => {
+      if (e.target.value) {
+        source.value = e.target.value
+        run()
+      }
+    }
+    el('download').onclick = () => {
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(
+        new Blob([JSON.stringify(latest, null, 2)], {
+          type: 'application/json',
+        }),
+      )
+      link.download = config.title + '.json'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    }
+    history().catch(() => (el('error').textContent = 'Could not load history'))
+    el('reset').click()
+  </script>
+</html>
